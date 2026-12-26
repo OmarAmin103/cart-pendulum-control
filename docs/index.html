@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stop the rod, not just the cart: a swing damping demo</title>
+<meta name="description" content="Move a cart and push the rod hanging from it. Compare a standard PID controller with one that also damps the swing.">
+<style>
+:root{--bg:#eef1f3;--card:#fff;--ink:#15232e;--soft:#4d5d69;--line:#d3dadf;--old:#b34a14;--new:#0b6e69}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,-apple-system,Roboto,"Helvetica Neue",Arial,sans-serif}
+main{max-width:1120px;margin:0 auto;padding:32px 20px 56px}
+h1{font-size:clamp(27px,4.2vw,42px);line-height:1.1;letter-spacing:-.02em;margin:0 0 10px;max-width:26ch;text-wrap:balance}
+.lead{margin:0;color:var(--soft);max-width:68ch;font-size:17px}
+.bar{display:flex;flex-wrap:wrap;gap:10px;margin:20px 0 14px;align-items:center}
+button,select{font-family:inherit;font-weight:600;font-size:15px;line-height:1.1;padding:13px 18px;border-radius:8px;border:1px solid var(--ink);background:var(--card);color:var(--ink);cursor:pointer}
+button.main{background:var(--ink);color:#fff}
+button:hover{background:#e4eaee} button.main:hover{background:#2b4152} .pick{display:flex;align-items:center;gap:10px;margin-left:auto;font-weight:600;font-size:15px}
+:focus-visible{outline:3px solid #1b5fd1;outline-offset:3px;border-radius:4px}
+.rigs{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.rig header{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:14px 18px 0}
+.rig h2{font-size:17px;margin:0;white-space:nowrap} .old h2{color:var(--old)} .new h2{color:var(--new)}
+.state{line-height:30px;font-variant-numeric:tabular-nums;font-size:15px;color:var(--soft);text-align:right;white-space:nowrap}
+.state b{color:var(--ink);font-size:20px;font-weight:650} .state.gone{color:#a5281b;font-weight:600} .state.calm,.state.calm b{color:var(--new)} .old .state.calm,.old .state.calm b{color:var(--old)}
+canvas{display:block;width:100%;background:#fff;forced-color-adjust:none} .rig canvas{height:290px}
+.plot{margin-top:14px;padding:14px 18px 12px} .plot h2{font-size:15px;margin:0} .plot canvas{height:180px}
+.key{display:flex;flex-wrap:wrap;gap:2px 20px;margin:4px 0 6px;font-size:14px;font-weight:600} .key span{display:flex;align-items:center;gap:8px}
+.key i{width:26px;border-top:3px solid var(--new)} .key .k0{color:var(--old)} .key .k0 i{border-top:3px dashed var(--old)} .key .k1{color:var(--new)}
+details{margin-top:14px;padding:14px 18px} summary{cursor:pointer;font-weight:600}
+.knobs{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px 28px;margin-top:14px}
+.knob div{display:flex;justify-content:space-between;gap:8px;font-size:14px} .knob span:last-child{font-weight:600;font-variant-numeric:tabular-nums}
+.knob small{color:var(--soft);display:block;font-size:13px}
+input[type=range]{width:100%;accent-color:var(--new);height:28px}
+.why{display:grid;grid-template-columns:1fr 1fr;gap:18px 40px;margin-top:34px}
+.why h2{font-size:20px;margin:0 0 6px} .why p{margin:0;color:var(--soft);max-width:60ch}
+code{font:14px/1.6 ui-monospace,Consolas,monospace;background:#dfe6ea;border-radius:4px;padding:2px 6px;color:var(--ink)}
+footer{margin-top:34px;color:var(--soft);font-size:14px;max-width:80ch} a{color:var(--new)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(max-width:860px){.rig header{padding:12px 14px 0}.rig h2{font-size:15px}.state{font-size:13px}.state b{font-size:17px}.pick{margin-left:0}}
+@media(max-width:700px){.why{grid-template-columns:1fr}main{padding:22px 16px 44px}.lead{font-size:16px}
+ .rigs{gap:8px}.rig header{display:block;padding:10px 12px 0}.state{text-align:left}.rig canvas{height:170px}.plot,details{padding-left:14px;padding-right:14px}
+ .bar{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:16px 0 12px}.bar button{padding:13px 8px;font-size:14px}.pick{grid-column:1/-1}.pick select{flex:1}#defaults{grid-column:1/-1}}
+</style>
+</head>
+<body>
+<main>
+  <h1>The cart stops. Now stop the rod.</h1>
+  <p class="lead">Cranes have this problem: the trolley arrives, but the load keeps swinging. Both carts must reach the flag and stop the rod. The orange one uses a standard controller, called PID, that watches only the cart. The green one watches the rod too.</p>
+
+  <div class="bar">
+    <button class="main" id="move" type="button">Move the target</button>
+    <button id="push" type="button">Push the rod</button>
+    <button id="pause" type="button">Pause</button>
+    <button id="reset" type="button">Start again</button>
+    <span class="pick"><label for="rival">Orange cart</label><select id="rival"><option value="fast">Fast PID</option><option value="gentle">Gentle PID</option><option value="original">Original PID</option></select></span>
+  </div>
+  <p class="sr" id="live" role="status"></p>
+
+  <div class="rigs">
+    <section class="card rig old" aria-labelledby="h0"><header><h2 id="h0">Fast PID</h2><div class="state" id="s0"></div></header><canvas id="c0" role="img" aria-label="Orange cart on a rail, held by a spring, with a rod hanging from it"></canvas></section>
+    <section class="card rig new" aria-labelledby="h1"><header><h2 id="h1">Swing damping</h2><div class="state" id="s1"></div></header><canvas id="c1" role="img" aria-label="Green cart on a rail, held by a spring, with a rod hanging from it"></canvas></section>
+  </div>
+
+  <details class="card"><summary>Change the controllers and the rod</summary>
+    <div class="knobs" id="knobs"></div>
+    <div class="bar" style="margin:14px 0 0"><button id="defaults" type="button">Restore the tuned values</button></div>
+  </details>
+
+  <section class="card plot"><h2>Rod angle, last 12 seconds (degrees)</h2><div class="key" aria-hidden="true"><span class="k0"><i></i><b id="k0">Fast PID</b></span><span class="k1"><i></i><b>Swing damping</b></span></div><canvas id="plot" role="img" aria-label="Line chart of the angle of both rods. The timers above the carts give the same result as text."></canvas></section>
+
+  <div class="why">
+    <div><h2>Why the orange rod keeps swinging</h2><p>The motor moves the cart, never the rod, and a PID controller watches only the cart. Once the cart is on target, the controller doesn't know the rod is still moving. A fast PID leaves it swinging for 10 seconds. A gentle one avoids the swing by creeping, and takes 3.4 seconds in all.</p></div>
+    <div><h2>What the green cart does differently</h2><p><code>u = Kp·e + Ki·∫e − Kd·v + Kθ·sin θ</code><br>The last term makes the cart follow the rod: when the rod swings right, the cart moves a little to the right too. That takes the energy out of the swing. The cart arrives fast and everything is still in 1.6 seconds. The cost: it uses more force, and the cart moves further when the rod is hit. Push the rod many times quickly and the advantage disappears.</p></div>
+  </div>
+  <footer>Simulation only, no hardware. Equations, tests and limits are in the <a href="https://github.com/OmarAmin103/cart-pendulum-control">code on GitHub</a>. A project by Omar Amin, built with Claude, an AI assistant.</footer>
+</main>
+<script src="physics.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
